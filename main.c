@@ -835,8 +835,14 @@ static void jaero_acars_data_cb(const uint8_t *data, int len,
         tv.tv_sec = ts.tv_sec;
         tv.tv_usec = ts.tv_nsec / 1000;
 
+        /* Direction must match the reception: libacars uses it to pick the
+         * uplink/downlink grammar (ADS-C, CPDLC) and to extract the uplink
+         * sublabel/MFI ("- #MD/A6 ..."). L-band P-channel traffic is
+         * ground->aircraft, so a fixed AIR2GND made uplinks fail to decode. */
         la_proto_node *tree = la_acars_parse_and_reassemble(
-            acars_start, acars_len, LA_MSG_DIR_AIR2GND, acars_reasm_ctx, tv);
+            acars_start, acars_len,
+            downlink ? LA_MSG_DIR_AIR2GND : LA_MSG_DIR_GND2AIR,
+            acars_reasm_ctx, tv);
 
         if (tree) {
             la_proto_node *acars_node = la_proto_tree_find_acars(tree);
