@@ -379,6 +379,8 @@ static const char HTML_PAGE[] =
 "html.light #bar .title{color:#0f172a}\n"
 "html.light .stat{color:#475569}\n"
 "html.light .val{color:#0284c7}\n"
+"html:not(.light) .leaflet-tile-pane{\n"
+"  filter:invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9)}\n"
 "html.light .leaflet-container{background:#f8fafc}\n"
 "html.light .leaflet-control-layers{background:rgba(255,255,255,0.95)!important;\n"
 "  color:#1e293b!important;border-color:#cbd5e1!important}\n"
@@ -604,15 +606,15 @@ static const char HTML_PAGE[] =
 "    .then(function(){pollSpectrum()}).catch(function(){});"
 "}"
 "var map=L.map('map',{center:[20,0],zoom:3});"
-"var tileLayer=null;"
+"var TILE_URL=null;"
+"var tileLayer=L.tileLayer(TILE_URL||'https://tile.openstreetmap.org/{z}/{x}/{y}.png',"
+"  {maxZoom:19,attribution:TILE_URL?'':"
+"   '&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors'"
+"  }).addTo(map);"
 "function setTheme(name){"
 "  var html=document.documentElement;"
 "  if(name==='light'){html.classList.add('light')}else{html.classList.remove('light')}"
 "  try{localStorage.setItem('theme',name)}catch(e){}"
-"  if(tileLayer)map.removeLayer(tileLayer);"
-"  var url=(name==='light')?'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png'"
-"                          :'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';"
-"  tileLayer=L.tileLayer(url,{attribution:'CartoDB',maxZoom:19}).addTo(map);"
 "  var btn=document.getElementById('theme-toggle');"
 "  if(btn)btn.textContent=(name==='light')?'\\u263C':'\\u263E';"
 "}"
@@ -785,6 +787,40 @@ static const char HTML_PAGE[] =
 static int server_fd = -1;
 static pthread_t server_tid;
 
+/* Page served: HTML_PAGE, or a copy carrying the --map-tiles URL. */
+static const char *page_html = HTML_PAGE;
+static size_t page_len = sizeof(HTML_PAGE) - 1;
+
+/* Escape the URL so it cannot end the JS string or the script element. */
+static int build_page(const char *tile_url) {
+    static const char marker[] = "var TILE_URL=null;";
+    const char *at = strstr(HTML_PAGE, marker);
+    if (!at)
+        return -1;
+
+    char *out = malloc(sizeof(HTML_PAGE) + strlen(tile_url) * 6 + 32);
+    if (!out)
+        return -1;
+
+    size_t n = (size_t)(at - HTML_PAGE);
+    memcpy(out, HTML_PAGE, n);
+    n += (size_t)sprintf(out + n, "var TILE_URL=\"");
+    for (const unsigned char *p = (const unsigned char *)tile_url; *p; p++) {
+        if (*p < 0x20 || strchr("\"\\<>&'", *p))
+            n += (size_t)sprintf(out + n, "\\u%04x", *p);
+        else
+            out[n++] = (char)*p;
+    }
+    n += (size_t)sprintf(out + n, "\";");
+    const char *tail = at + sizeof(marker) - 1;
+    size_t tlen = sizeof(HTML_PAGE) - 1 - (size_t)(tail - HTML_PAGE);
+    memcpy(out + n, tail, tlen);
+
+    page_html = out;
+    page_len = n + tlen;
+    return 0;
+}
+
 static void send_response(int fd, const char *status, const char *content_type,
                             const char *body, int body_len) {
     char header[512];
@@ -873,8 +909,7 @@ static void *client_thread(void *arg) {
     extern int spectrum_enabled;
 
     if (strcmp(path, "/") == 0) {
-        send_response(fd, "200 OK", "text/html",
-                       HTML_PAGE, (int)sizeof(HTML_PAGE) - 1);
+        send_response(fd, "200 OK", "text/html", page_html, (int)page_len);
         close(fd);
     } else if (strcmp(path, "/api/events") == 0) {
         handle_sse(fd);  /* blocks until disconnect */
@@ -1038,9 +1073,20 @@ static void *server_thread(void *arg) {
     return NULL;
 }
 
-int web_init(int port) {
+int web_init(int port, const char *tile_url) {
     memset(&state, 0, sizeof(state));
     pthread_mutex_init(&state.lock, NULL);
+
+    if (tile_url && *tile_url) {
+        if (!strstr(tile_url, "{z}") || !strstr(tile_url, "{x}") ||
+            !strstr(tile_url, "{y}"))
+            fprintf(stderr, "web: warning: --map-tiles URL has no "
+                    "{z}/{x}/{y} placeholders: %s\n", tile_url);
+        if (build_page(tile_url) != 0) {
+            fprintf(stderr, "web: could not apply --map-tiles\n");
+            return -1;
+        }
+    }
 
     /* Ignore SIGPIPE for broken SSE connections */
     signal(SIGPIPE, SIG_IGN);

@@ -185,6 +185,13 @@ inmarsat-sniffer -i sdrplay --satellite=4F3 --web --basestation=30003
 # SBS feed: connect tar1090/VRS to localhost:30003
 ```
 
+Map tiles come from OpenStreetMap, no API key needed. To use another tile
+server, such as a local one for offline use, pass a Leaflet URL template:
+
+```bash
+inmarsat-sniffer -i sdrplay --satellite=4F3 --web --map-tiles='http://localhost:8080/tile/{z}/{x}/{y}.png'
+```
+
 ### Spectrum tab (waterfall + constellation + click-to-tune)
 
 Opt-in via `--spectrum` (implies `--web`). Adds a Spectrum tab to the

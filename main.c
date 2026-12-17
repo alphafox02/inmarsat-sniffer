@@ -453,6 +453,7 @@ int vita49_enabled = 0;
 char *vita49_endpoint = NULL;
 int web_enabled = 0;
 int web_port = 8888;
+const char *web_map_tiles = NULL;
 int spectrum_enabled = 0;
 int feed_enabled = 0;
 int jaero_format_enabled = 0;
@@ -1282,7 +1283,7 @@ int main(int argc, char **argv) {
 
     /* Start web dashboard */
     if (web_enabled) {
-        if (web_init(web_port) != 0)
+        if (web_init(web_port, web_map_tiles) != 0)
             errx(1, "Failed to start web dashboard");
     }
 

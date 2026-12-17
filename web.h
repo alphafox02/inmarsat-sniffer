@@ -13,7 +13,7 @@
 
 /* Start the web server on the given port.
  * Returns 0 on success, -1 on error. */
-int web_init(int port);
+int web_init(int port, const char *tile_url);
 
 /* Add a decoded STD-C message to the map state. */
 void web_add_stdc(const stdc_message_t *msg);

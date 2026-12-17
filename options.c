@@ -75,6 +75,7 @@ extern int iq_zmq_enabled;
 extern int iq_zmq_port;
 #endif
 extern int web_port;
+extern const char *web_map_tiles;
 extern int feed_enabled;
 extern int jaero_format_enabled;
 extern char *jaero_format_host;
@@ -159,6 +160,8 @@ static void usage(int exitcode) {
 "\n"
 "Output:\n"
 "    --web[=PORT]            enable live web dashboard (default port: 8888)\n"
+"    --map-tiles=URL         map tile server, as a Leaflet URL template with\n"
+"                             {z}/{x}/{y} (default: OpenStreetMap)\n"
 "    --spectrum              also show the Spectrum tab (waterfall + constellation,\n"
 "                             click-to-tune). Implies --web.\n"
 "    --feed                  output JSON lines to stdout\n"
@@ -239,6 +242,7 @@ void parse_options(int argc, char **argv) {
         OPT_SATELLITE,
         OPT_MODE,
         OPT_WEB,
+        OPT_MAP_TILES,
         OPT_FEED,
         OPT_UDP,
         OPT_SOAPY_GAIN,
@@ -284,6 +288,7 @@ void parse_options(int argc, char **argv) {
         { "satellite",          required_argument, NULL, OPT_SATELLITE },
         { "mode",               required_argument, NULL, OPT_MODE },
         { "web",                optional_argument, NULL, OPT_WEB },
+        { "map-tiles",          required_argument, NULL, OPT_MAP_TILES },
         { "spectrum",           no_argument,       NULL, OPT_SPECTRUM },
         { "feed",               no_argument,       NULL, OPT_FEED },
         { "zmq",                optional_argument, NULL, OPT_ZMQ },
@@ -471,6 +476,10 @@ void parse_options(int argc, char **argv) {
             web_enabled = 1;
             if (optarg)
                 web_port = atoi(optarg);
+            break;
+
+        case OPT_MAP_TILES:
+            web_map_tiles = optarg;
             break;
 
         case OPT_SPECTRUM:
