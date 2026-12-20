@@ -77,9 +77,10 @@ static const channel_def_t channels_3f5[] = {
     { 1545035000.0, CHAN_AERO_600,  3 },
     { 1545040000.0, CHAN_AERO_600,  4 },
 
-    /* Aero-H+ 10500 P-channels */
-    { 1546055000.0, CHAN_AERO_10500, 5 },
-    { 1546070000.0, CHAN_AERO_10500, 6 },
+    /* Aero-H+ 10500 P-channels. Moved down 702.5 kHz in 2026 from
+     * 1546.0550 (GES 44, ARINC) / 1546.0700 (GES 43, SITA). */
+    { 1545352500.0, CHAN_AERO_10500, 5 },   /* GES 44, ARINC */
+    { 1545367500.0, CHAN_AERO_10500, 6 },   /* GES 43, SITA */
 
     /* Aero 8400 AMBE C-channels, global beam */
     { 1542975000.0, CHAN_AERO_8400,  7 },
@@ -179,7 +180,7 @@ static const satellite_t satellites[] = {
         .channels = channels_3f5,
         .num_channels = ARRAY_SIZE(channels_3f5),
         .freq_min = 1541450000.0,
-        .freq_max = 1546070000.0,
+        .freq_max = 1545367500.0,
         /* RTL-SDR: 1.92 MHz covers the wider 3F5 span on RTL-SDR's clean rates. */
         .preferred_rate_rtl     = 1920000.0,
         .preferred_rate_sdrplay = 3072000.0,
