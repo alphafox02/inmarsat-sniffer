@@ -237,6 +237,10 @@ add_executable(test_stdc ${PROJECT_SOURCE_DIR}/tools/test_stdc.c ${PROJECT_SOURC
 target_link_libraries(test_stdc PRIVATE m)
 target_include_directories(test_stdc PRIVATE ${PROJECT_SOURCE_DIR})
 
+add_executable(test_acars_position ${PROJECT_SOURCE_DIR}/tools/test_acars_position.c ${PROJECT_SOURCE_DIR}/acars_position.c)
+target_link_libraries(test_acars_position PRIVATE m)
+target_include_directories(test_acars_position PRIVATE ${PROJECT_SOURCE_DIR})
+
 # Link required libraries
 target_link_libraries(inmarsat-sniffer PRIVATE
     Threads::Threads

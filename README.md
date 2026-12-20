@@ -17,8 +17,7 @@ Sister project to [iridium-sniffer](https://github.com/alphafox02/iridium-sniffe
 - STD-C EGC: coherent BPSK demod, Viterbi k=7 FEC, frame sync and message parsing
 - ADS-C position extraction from binary ARINC 620 payloads (tags 7/9/10/14/15/18/19/20)
 - CPDLC (controller-pilot datalink) message surfacing via libacars
-- Three-tier position extraction: ADS-C binary, coordinate regex, waypoint DB (125k fixes)
-- Learned waypoints harvested from FPN (flight plan) messages at runtime
+- Positions from ADS-C reports and ACARS text position reports (H1/20/44/15)
 - SBS/BaseStation output (`--basestation`) for tar1090, VRS, PlanePlotter
 - MQTT output (`--mqtt`) with configurable host, user/pass, topic
 - JSON feed with station-id (`--feed`, `--udp`, `--station-id`)
@@ -347,44 +346,30 @@ Channels are automatically filtered based on your SDR's actual bandwidth -- the 
 
 ## Position sources
 
-Aircraft positions on the map come from three independent extractors
-applied in order to every decoded Aero ACARS message. The shutdown
-banner prints all three counters separately:
+Aircraft positions come from two sources, tried in order on every decoded
+Aero ACARS message. The shutdown banner counts each:
 
 ```
-Position fixes: 12 binary ADS-C, 47 text-coord, 18 waypoint-name
+Position fixes: 3 ADS-C, 5 text
 ```
 
-1. **Binary ADS-C** -- ARINC-622 contract reports decoded by libacars
-   (`la_proto_tree_find_adsc`). Returns a structured tag list with
-   explicit lat/lon/alt/heading/groundspeed. This is the most precise
-   source and the closest to "ADS-C" as the term is used in industry,
-   but it requires the aircraft to have an active ADS-C contract on
-   Inmarsat -- many carriers route ADS-C over VDL-2 or HF instead and
-   use Inmarsat only for general ACARS. **Zero ADS-C fixes in a session
-   doesn't mean the decoder is broken** -- just that no aircraft in
-   beam happened to be sending binary contracts during that window.
+1. **ADS-C** -- basic reports in ARINC 622 ADS-C messages decoded by
+   libacars, with lat/lon/altitude and, when present, heading and ground
+   speed. Reports are aircraft-to-ground only; ground-to-air ADS-C
+   messages are contract requests and are not read for position.
 
-2. **Text-coord** -- regex-extracted coordinates from human-readable
-   FANS-1/A H1 message bodies (`acars_extract_text_position()`). Two
-   formats are recognised: `POS[NS]ddddd[EW]dddddd` (Inmarsat POS
-   prefix, degrees * 1000) and `[NS]dddmm[EW]dddmm` (degrees + tenths
-   of a minute, e.g. `N33521W084123` -> 33d52.1'N, 84d12.3'W). Many
-   carrier-specific encodings exist beyond these two; if you see H1
-   traffic that consistently doesn't extract, an additional parser may
-   be worth adding.
+2. **Text** -- ACARS position reports, each parsed at its own field with
+   its own encoding (`acars_extract_text_position()`):
+   - H1 `POS`: degrees and minutes, `POSN43312W123174` = 43 31.2'N 123 17.4'W
+   - 20 `POS`: thousandths of a degree
+   - 44 `POS`/`ETA`/`OFF`/`ON`/`IN` event reports: degrees and minutes
+   - 15 `FST01`: decimal degrees
+   - `LAT N 33.917/LON W 77.988` on labels H1, 20, 44, 4J, 15 and SA
 
-3. **Waypoint-name** -- looks up 5-letter ICAO fix identifiers found in
-   the message body against `data/waypoints.csv` (~125k FAA + global
-   fixes) and runtime-learned waypoints harvested from FPN flight-plan
-   messages. Approximate -- the aircraft is somewhere near that fix,
-   not on it -- but useful when the message body has no explicit
-   coordinates and just names the next waypoint (common on NAT tracks).
-
-Each message tries the extractors in order and stops at the first hit,
-so the three counters never overlap. Many H1 messages aren't position
-reports at all (REQPOS, REQPRG, AT1 logon, AFN handshake) and produce
-zero fixes -- that's expected.
+   Flight plans, route and wind messages and free text are not scanned:
+   coordinates and waypoint names there are the route, not where the
+   aircraft is. `make test_acars_position && ./test_acars_position` runs
+   the parser against known reports and non-reports.
 
 ## Frequency correction (`--ppm` and auto-cal)
 

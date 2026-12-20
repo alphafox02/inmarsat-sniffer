@@ -1,9 +1,5 @@
 /*
- * Aircraft position extraction from ACARS text payloads.
- *
- * Ported from iridium-sniffer (same author, same license).
- * Uses a label whitelist to avoid picking up waypoints or flight-plan
- * coordinates instead of the aircraft's current position.
+ * Aircraft-reported positions and altitude in ACARS message text
  *
  * Copyright (c) 2026 CEMAXECUTER LLC
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -12,30 +8,21 @@
 #define ACARS_POSITION_H
 
 /*
- * Attempt to extract the aircraft's current position from an ACARS
- * message's label + text body. Returns 1 on success (and fills *lat,
- * *lon), 0 otherwise.
+ * Position from an ACARS position report, by label and message type:
+ *   H1  POS     degrees and minutes (N43312 = 43 31.2')
+ *   20  POS     thousandths of a degree
+ *   44  POS/ETA/OFF/ON/IN 01-03 event reports, degrees and minutes
+ *   15  FST01   decimal degrees
+ *   H1/20/44/4J/15/SA  LAT N dd.ddd/LON W ddd.ddd
+ * Anything else has no position. Returns 1 and sets lat/lon
+ * (south/west negative), else 0.
  */
 int acars_extract_text_position(const char *label, const char *text,
-                                 double *lat, double *lon);
+                                double *lat, double *lon);
 
 /*
- * Waypoint-name fallback: scan ACARS text for 5-letter ICAO waypoint
- * idents and look them up via waypoint_db. Used only when coordinate
- * extraction fails but the message is on a position-carrying label.
- * Returns 1 on success.
- */
-int acars_extract_waypoint_position(const char *label, const char *text,
-                                     double *lat, double *lon);
-
-/*
- * Altitude extraction from ACARS text. Looks for common formats:
- *   FLnnn            explicit flight level (e.g., "FL350")
- *   nnnF             3-digit flight level with F suffix (MDPOS trailing
- *                    altitude, e.g., "TUPAC289F" -> FL289 -> 28900 ft)
- *   ALT nnnnn        tagged feet (e.g., "ALT 35000")
- *   nnnnnFT          feet with FT suffix (e.g., "35000FT")
- * Returns 1 and fills *alt_ft on success, 0 otherwise.
+ * Altitude from ACARS text: FLnnn, nnnF (MDPOS trailing flight level),
+ * ALT nnnnn, nnnnnFT. Returns 1 and sets *alt_ft, else 0.
  */
 int acars_extract_text_altitude(const char *text, int *alt_ft);
 

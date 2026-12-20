@@ -383,8 +383,6 @@ static int extract_adsc_position(la_adsc_msg_t *adsc,
 #include "basestation.h"
 #include "aircraft_db.h"
 #include "acars_position.h"
-#include "waypoint_db.h"
-#include "learned_waypoints.h"
 #include "simd_kernels.h"
 
 #define C_FEK_BLOCKING_QUEUE_IMPLEMENTATION
@@ -500,7 +498,6 @@ atomic_ulong stat_aero_bursts = 0;
 atomic_ulong stat_aero_msgs = 0;
 atomic_ulong stat_pos_adsc = 0;
 atomic_ulong stat_pos_text = 0;
-atomic_ulong stat_pos_waypoint = 0;
 atomic_ulong stat_stdc_ber_sum = 0;   /* fixed-point * 10000 */
 atomic_ulong stat_stdc_ber_count = 0;
 atomic_int stat_stdc_synced = 0;
@@ -941,12 +938,6 @@ static void jaero_acars_data_cb(const uint8_t *data, int len,
                                                                 &lat, &lon);
                         if (have_pos) atomic_fetch_add(&stat_pos_text, 1);
                     }
-                    if (!have_pos) {
-                        have_pos = acars_extract_waypoint_position(amsg->label,
-                                                                    amsg->txt,
-                                                                    &lat, &lon);
-                        if (have_pos) atomic_fetch_add(&stat_pos_waypoint, 1);
-                    }
                     /* If ADS-C didn't supply altitude, try pulling a flight
                      * level or raw feet out of the ACARS text (MDPOS etc.). */
                     if (alt_ft == -99999 && amsg->txt) {
@@ -973,15 +964,6 @@ static void jaero_acars_data_cb(const uint8_t *data, int len,
                                                        lat, lon, alt_ft,
                                                        gs_kts, track_deg, ns);
                         }
-                    }
-
-                    /* Harvest waypoints from any Flight Plan (FPN) message.
-                     * These carry WAYPOINT,COORD pairs that later position
-                     * reports may reference by name only. */
-                    if (amsg->txt && amsg->label[0] == 'H' &&
-                        amsg->label[1] == '1' &&
-                        strncmp(amsg->txt, "FPN", 3) == 0) {
-                        learned_wp_parse_fpn(amsg->txt);
                     }
 
                     /* CPDLC: surface controller-pilot text messages too. */
@@ -1308,27 +1290,6 @@ int main(int argc, char **argv) {
     if (basestation_enabled) {
         if (basestation_init(basestation_endpoint) != 0)
             errx(1, "Failed to start basestation output");
-    }
-
-    /* Optional waypoint DB (for fallback position extraction from ACARS
-     * text that references named fixes rather than coordinates). */
-    {
-        char wp_path[512];
-        ssize_t exe_len = readlink("/proc/self/exe", wp_path, sizeof(wp_path) - 1);
-        if (exe_len > 0) {
-            wp_path[exe_len] = '\0';
-            char *slash = strrchr(wp_path, '/');
-            if (slash) {
-                snprintf(slash + 1, sizeof(wp_path) - (slash + 1 - wp_path),
-                         "../data/waypoints.csv");
-                if (waypoint_db_load(wp_path) < 0) {
-                    snprintf(slash + 1, sizeof(wp_path) - (slash + 1 - wp_path),
-                             "data/waypoints.csv");
-                    if (waypoint_db_load(wp_path) < 0)
-                        waypoint_db_load("/usr/share/inmarsat-sniffer/waypoints.csv");
-                }
-            }
-        }
     }
 
 #ifdef HAVE_ZMQ
@@ -1742,11 +1703,9 @@ int main(int argc, char **argv) {
     }
 
     fprintf(stderr, "\nShutting down...\n");
-    /* Three independent extraction paths, see README "Position sources". */
-    fprintf(stderr, "Position fixes: %lu binary ADS-C, %lu text-coord, %lu waypoint-name\n",
+    fprintf(stderr, "Position fixes: %lu ADS-C, %lu text\n",
             atomic_load(&stat_pos_adsc),
-            atomic_load(&stat_pos_text),
-            atomic_load(&stat_pos_waypoint));
+            atomic_load(&stat_pos_text));
 
 #ifdef HAVE_RTLSDR
     /* Cancel async read so stream thread can exit */
