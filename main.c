@@ -383,6 +383,7 @@ static int extract_adsc_position(la_adsc_msg_t *adsc,
 #include "basestation.h"
 #include "aircraft_db.h"
 #include "acars_position.h"
+#include "msk_cal.h"
 #include "simd_kernels.h"
 
 #define C_FEK_BLOCKING_QUEUE_IMPLEMENTATION
@@ -999,6 +1000,69 @@ static void jaero_bits_cb(const unsigned char *bits, int num_bits,
     atomic_fetch_add(&stat_aero_bursts, 1);
 }
 
+/* ---- Startup frequency calibration ---- */
+
+#define CAL_MAX_CH 32
+static int cal_done;
+static int cal_count;
+static struct {
+    int channel_id;
+    int gave_up;
+    msk_cal_t *cal;
+} cal_ch[CAL_MAX_CH];
+
+static void autocal_finish(void)
+{
+    for (int i = 0; i < cal_count; i++)
+        msk_cal_destroy(cal_ch[i].cal);
+    cal_done = 1;
+}
+
+/* The first Aero-L channel with a clear MSK carrier sets the offset;
+ * channels without one (idle, or not in this beam) are passed over. */
+static void autocal_feed(int channel_id, channel_type_t type,
+                         const float complex *samples, int num_samples)
+{
+    if (cal_done)
+        return;
+    int i = 0;
+    while (i < cal_count && cal_ch[i].channel_id != channel_id)
+        i++;
+    if (i == cal_count) {
+        if (cal_count == CAL_MAX_CH)
+            return;
+        cal_ch[i].channel_id = channel_id;
+        cal_ch[i].gave_up = 0;
+        cal_ch[i].cal = msk_cal_create(
+            channelizer_output_rate(channelizer, channel_id),
+            type == CHAN_AERO_1200 ? 1200.0 : 600.0);
+        cal_count++;
+    }
+    if (cal_ch[i].gave_up)
+        return;
+
+    double offset_hz = 0;
+    int r = msk_cal_feed(cal_ch[i].cal, samples, num_samples, &offset_hz);
+    if (r < 0) {
+        cal_ch[i].gave_up = 1;
+        for (int k = 0; k < cal_count; k++)
+            if (!cal_ch[k].gave_up)
+                return;
+        fprintf(stderr, "Auto-cal: no clear Aero-L carrier, no adjustment\n");
+        autocal_finish();
+    } else if (r > 0) {
+        if (fabs(offset_hz) > 50.0) {
+            fprintf(stderr, "Auto-cal: carrier offset %.0f Hz on ch%d, adjusting center freq\n",
+                    offset_hz, channel_id);
+            channelizer_adjust_center(channelizer, offset_hz);
+        } else if (verbose) {
+            fprintf(stderr, "Auto-cal: centered (%.0f Hz) on ch%d, no adjustment\n",
+                    offset_hz, channel_id);
+        }
+        autocal_finish();
+    }
+}
+
 /* ---- Channel output callback ---- */
 
 static void channel_output_cb(int channel_id, channel_type_t type,
@@ -1054,54 +1118,10 @@ static void channel_output_cb(int channel_id, channel_type_t type,
         return;
     }
 
-    /* Startup-only PPM auto-cal from the first aero channel's carrier.
-     * Skipped when --ppm is set — the user supplied the answer already. */
-    if (ppm_correction == 0.0) {
-        static float complex cal_buf[1024];
-        static int cal_n = 0;
-        static int cal_ch = -1;
-        static int cal_done = 0;
-        #define CAL_SIZE 1024
-
-        if (!cal_done && cal_ch < 0 && (type == CHAN_AERO_600 || type == CHAN_AERO_1200)) {
-            cal_ch = channel_id;
-            cal_n = 0;
-        }
-        if (!cal_done && cal_ch >= 0 && channel_id == cal_ch) {
-            int need = CAL_SIZE - cal_n;
-            int take = num_samples < need ? num_samples : need;
-            memcpy(&cal_buf[cal_n], samples, take * sizeof(float complex));
-            cal_n += take;
-
-            if (cal_n >= CAL_SIZE) {
-                double max_pwr = 0;
-                int max_bin = 0;
-                for (int k = 0; k < CAL_SIZE; k++) {
-                    double re = 0, im = 0;
-                    for (int n = 0; n < CAL_SIZE; n++) {
-                        double angle = -2.0 * M_PI * k * n / CAL_SIZE;
-                        re += crealf(cal_buf[n]) * cos(angle) - cimagf(cal_buf[n]) * sin(angle);
-                        im += crealf(cal_buf[n]) * sin(angle) + cimagf(cal_buf[n]) * cos(angle);
-                    }
-                    double pwr = re * re + im * im;
-                    if (pwr > max_pwr) { max_pwr = pwr; max_bin = k; }
-                }
-                double output_rate = channelizer_output_rate(channelizer, cal_ch);
-                int half = CAL_SIZE / 2;
-                int offset_bin = max_bin > half ? max_bin - CAL_SIZE : max_bin;
-                double offset_hz = offset_bin * output_rate / CAL_SIZE;
-
-                if (fabs(offset_hz) > 50.0) {
-                    fprintf(stderr, "Auto-cal: carrier offset %.0f Hz on ch%d, adjusting center freq\n",
-                            offset_hz, cal_ch);
-                    channelizer_adjust_center(channelizer, offset_hz);
-                } else if (verbose) {
-                    fprintf(stderr, "Auto-cal: centered (%.0f Hz), no adjustment\n", offset_hz);
-                }
-                cal_done = 1;
-            }
-        }
-    }
+    /* Startup offset calibration, skipped when --ppm is given. */
+    if (ppm_correction == 0.0 &&
+        (type == CHAN_AERO_600 || type == CHAN_AERO_1200))
+        autocal_feed(channel_id, type, samples, num_samples);
 
     /* Aero MSK (600/1200 baud P-channel): JAERO MskDemodulator + AeroL, feedIQ path. */
     if (type == CHAN_AERO_600 || type == CHAN_AERO_1200) {

@@ -16,6 +16,7 @@
 #include <complex.h>
 
 #include "demod_bpsk.h"
+#include "fft_radix2.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -96,33 +97,6 @@ static double rrc(double t, double a)
            (M_PI * t * (1 - (4 * a * t) * (4 * a * t)));
 }
 
-static void fft(float complex *x, int n)
-{
-    for (int i = 1, j = 0; i < n; i++) {
-        int bit = n >> 1;
-        for (; j & bit; bit >>= 1)
-            j ^= bit;
-        j ^= bit;
-        if (i < j) {
-            float complex t = x[i];
-            x[i] = x[j];
-            x[j] = t;
-        }
-    }
-    for (int len = 2; len <= n; len <<= 1) {
-        float complex w = cexpf(-2.0f * (float)M_PI * I / len);
-        for (int i = 0; i < n; i += len) {
-            float complex wk = 1.0f;
-            for (int k = 0; k < len / 2; k++) {
-                float complex u = x[i + k], v = x[i + k + len / 2] * wk;
-                x[i + k] = u + v;
-                x[i + k + len / 2] = u - v;
-                wk *= w;
-            }
-        }
-    }
-}
-
 static float wrap_phase(float p)
 {
     while (p > (float)M_PI) p -= 2.0f * (float)M_PI;
@@ -191,7 +165,7 @@ static void flush_bits(bpsk_demod_t *d)
 static void coarse_acquire(bpsk_demod_t *d)
 {
     memcpy(d->acq_fft, d->acq_buf, sizeof(float complex) * ACQ_N);
-    fft(d->acq_fft, ACQ_N);
+    fft_radix2(d->acq_fft, ACQ_N);
     for (int k = 0; k < ACQ_N; k++)
         d->acq_pwr[k] += crealf(d->acq_fft[k]) * crealf(d->acq_fft[k]) +
                          cimagf(d->acq_fft[k]) * cimagf(d->acq_fft[k]);

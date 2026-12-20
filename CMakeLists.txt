@@ -112,6 +112,8 @@ set(SOURCES
     ${PROJECT_SOURCE_DIR}/satellites.c
     ${PROJECT_SOURCE_DIR}/channelizer.c
     ${PROJECT_SOURCE_DIR}/demod_bpsk.c
+    ${PROJECT_SOURCE_DIR}/fft_radix2.c
+    ${PROJECT_SOURCE_DIR}/msk_cal.c
     ${PROJECT_SOURCE_DIR}/viterbi.c
     ${PROJECT_SOURCE_DIR}/stdc_decode.c
     ${PROJECT_SOURCE_DIR}/feed.c
@@ -233,7 +235,7 @@ add_executable(test_demod ${PROJECT_SOURCE_DIR}/tools/test_demod.c ${JAERO_DSP_S
 target_link_libraries(test_demod PRIVATE Threads::Threads m stdc++)
 target_include_directories(test_demod PRIVATE ${PROJECT_SOURCE_DIR}/jaero_dsp ${PROJECT_SOURCE_DIR}/jaero_dsp/JFFT ${PROJECT_SOURCE_DIR}/jaero_dsp/libcorrect/include)
 
-add_executable(test_stdc ${PROJECT_SOURCE_DIR}/tools/test_stdc.c ${PROJECT_SOURCE_DIR}/stdc_decode.c ${PROJECT_SOURCE_DIR}/viterbi.c ${PROJECT_SOURCE_DIR}/demod_bpsk.c)
+add_executable(test_stdc ${PROJECT_SOURCE_DIR}/tools/test_stdc.c ${PROJECT_SOURCE_DIR}/stdc_decode.c ${PROJECT_SOURCE_DIR}/viterbi.c ${PROJECT_SOURCE_DIR}/demod_bpsk.c ${PROJECT_SOURCE_DIR}/fft_radix2.c)
 target_link_libraries(test_stdc PRIVATE m)
 target_include_directories(test_stdc PRIVATE ${PROJECT_SOURCE_DIR})
 
