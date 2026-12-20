@@ -920,15 +920,15 @@ static void jaero_acars_data_cb(const uint8_t *data, int len,
                         }
                     }
 
-                    /* Position extraction. Prefer structured ADS-C (ARINC
-                     * 620 CR1 binary payload, tag-based lat/lon) over the
-                     * text regex — the ADS-C path is lossless and unambiguous. */
+                    /* Position: ADS-C report first, then text reports.
+                     * Uplink ADS-C tags 7/9/10/18/19 are contract requests,
+                     * not basic reports, so only downlinks are read. */
                     double lat = 0, lon = 0;
                     double gs_kts = -1, track_deg = -1;
                     int alt_ft = -99999;
                     int have_pos = 0;
                     la_proto_node *adsc_node = la_proto_tree_find_adsc(tree);
-                    if (adsc_node && adsc_node->data) {
+                    if (downlink && adsc_node && adsc_node->data) {
                         la_adsc_msg_t *adsc = (la_adsc_msg_t *)adsc_node->data;
                         have_pos = extract_adsc_position(adsc, &lat, &lon,
                                                          &alt_ft,
