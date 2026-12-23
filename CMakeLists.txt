@@ -147,11 +147,32 @@ endif()
 
 # Vendored libcorrect (BSD 3-clause, github.com/quiet/libcorrect)
 # Used by JAERO's AeroL Viterbi + Reed-Solomon decoder
+option(USE_RUST_LIBCORRECT "Link against Rust libcorrect (offlineartisan/libcorrect) instead of vendored C sources" OFF)
+set(LIBCORRECT_RUST_LIB "" CACHE FILEPATH "Path to Rust libcorrect library (libcorrect.a or libcorrect.so)")
+
 set(LIBCORRECT_DIR ${PROJECT_SOURCE_DIR}/jaero_dsp/libcorrect)
-file(GLOB LIBCORRECT_SOURCES
-    ${LIBCORRECT_DIR}/src/convolutional/*.c
-    ${LIBCORRECT_DIR}/src/reed-solomon/*.c
-    ${LIBCORRECT_DIR}/src/fec_shim.c)
+set(LIBCORRECT_LINK_LIBS "")
+if(USE_RUST_LIBCORRECT)
+    if(NOT LIBCORRECT_RUST_LIB)
+        find_library(LIBCORRECT_RUST_LIB NAMES libcorrect.a correct
+            HINTS "${PROJECT_SOURCE_DIR}/../libcorrect-rust/lib"
+                  "${PROJECT_SOURCE_DIR}/../libcorrect/rust/target/release")
+    endif()
+    if(NOT LIBCORRECT_RUST_LIB OR NOT EXISTS "${LIBCORRECT_RUST_LIB}")
+        message(FATAL_ERROR "USE_RUST_LIBCORRECT=ON requires LIBCORRECT_RUST_LIB to point to libcorrect.a or libcorrect.so")
+    endif()
+    set(LIBCORRECT_SOURCES "")
+    set(LIBCORRECT_LINK_LIBS "${LIBCORRECT_RUST_LIB}")
+    if(UNIX AND NOT APPLE)
+        list(APPEND LIBCORRECT_LINK_LIBS dl)
+    endif()
+    message(STATUS "libcorrect: using Rust implementation (${LIBCORRECT_RUST_LIB})")
+else()
+    file(GLOB LIBCORRECT_SOURCES
+        ${LIBCORRECT_DIR}/src/convolutional/*.c
+        ${LIBCORRECT_DIR}/src/reed-solomon/*.c
+        ${LIBCORRECT_DIR}/src/fec_shim.c)
+endif()
 include_directories(${LIBCORRECT_DIR}/include)
 
 # JAERO DSP library (C++ with C API, stripped of Qt)
@@ -232,7 +253,7 @@ add_executable(inmarsat-sniffer ${SOURCES})
 
 # Test tools
 add_executable(test_demod ${PROJECT_SOURCE_DIR}/tools/test_demod.c ${JAERO_DSP_SOURCES} ${LIBCORRECT_SOURCES})
-target_link_libraries(test_demod PRIVATE Threads::Threads m stdc++)
+target_link_libraries(test_demod PRIVATE ${LIBCORRECT_LINK_LIBS} Threads::Threads m stdc++)
 target_include_directories(test_demod PRIVATE ${PROJECT_SOURCE_DIR}/jaero_dsp ${PROJECT_SOURCE_DIR}/jaero_dsp/JFFT ${PROJECT_SOURCE_DIR}/jaero_dsp/libcorrect/include)
 
 add_executable(test_stdc ${PROJECT_SOURCE_DIR}/tools/test_stdc.c ${PROJECT_SOURCE_DIR}/stdc_decode.c ${PROJECT_SOURCE_DIR}/viterbi.c ${PROJECT_SOURCE_DIR}/demod_bpsk.c ${PROJECT_SOURCE_DIR}/fft_radix2.c)
@@ -245,6 +266,7 @@ target_include_directories(test_acars_position PRIVATE ${PROJECT_SOURCE_DIR})
 
 # Link required libraries
 target_link_libraries(inmarsat-sniffer PRIVATE
+    ${LIBCORRECT_LINK_LIBS}
     Threads::Threads
     m
     stdc++
