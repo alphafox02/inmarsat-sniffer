@@ -21,9 +21,9 @@
 
 /* ---- Complex FIR filter (real taps * complex input) ----
  *
- * Strategy: Process 4 complex outputs at a time.
- * For each tap k, broadcast taps[k] to all 8 lanes,
- * load 4 complex inputs [i+k..i+k+3], FMA into accumulator.
+ * Strategy: Process 16 complex outputs at a time across 4 independent __m256
+ * accumulators sharing each broadcast tap to hide FMA latency (0 ULP identical
+ * to the 4-output loop), then 4-output and scalar tails.
  */
 void avx2_fir_ccf(const float *taps, int ntaps,
                    const float complex *in, float complex *out, int n) {
@@ -31,6 +31,26 @@ void avx2_fir_ccf(const float *taps, int ntaps,
     float *outp = (float *)out;
 
     int i = 0;
+    /* Process 16 complex outputs (4 x __m256) per iteration */
+    for (; i + 15 < n; i += 16) {
+        __m256 acc0 = _mm256_setzero_ps();
+        __m256 acc1 = _mm256_setzero_ps();
+        __m256 acc2 = _mm256_setzero_ps();
+        __m256 acc3 = _mm256_setzero_ps();
+        for (int k = 0; k < ntaps; k++) {
+            __m256 coeff = _mm256_set1_ps(taps[k]);
+            const float *p = &inp[(i + k) * 2];
+            acc0 = _mm256_fmadd_ps(coeff, _mm256_loadu_ps(p),      acc0);
+            acc1 = _mm256_fmadd_ps(coeff, _mm256_loadu_ps(p + 8),  acc1);
+            acc2 = _mm256_fmadd_ps(coeff, _mm256_loadu_ps(p + 16), acc2);
+            acc3 = _mm256_fmadd_ps(coeff, _mm256_loadu_ps(p + 24), acc3);
+        }
+        _mm256_storeu_ps(&outp[i * 2],      acc0);
+        _mm256_storeu_ps(&outp[i * 2 + 8],  acc1);
+        _mm256_storeu_ps(&outp[i * 2 + 16], acc2);
+        _mm256_storeu_ps(&outp[i * 2 + 24], acc3);
+    }
+
     /* Process 4 complex outputs per iteration */
     for (; i + 3 < n; i += 4) {
         __m256 acc = _mm256_setzero_ps();
@@ -56,49 +76,99 @@ void avx2_fir_ccf(const float *taps, int ntaps,
 
 /* ---- Decimating complex FIR ----
  *
- * Can't batch outputs easily due to stride, so vectorize inner tap loop.
- * Process taps 8 at a time (4 complex values), accumulate horizontally.
+ * Vectorize inner tap loop 4 taps (4 complex values = 8 floats) at a time.
+ * Main loop processes 4 output samples simultaneously, unpacking each 4-tap
+ * coefficient vector once across 4 independent __m256 FMA accumulators to hide
+ * FMA latency while preserving the exact per-output accumulation order.
  */
+static inline void avx2_hsum_complex(__m256 acc, float *out_re, float *out_im) {
+    /* acc = [re0,im0,re1,im1 | re2,im2,re3,im3] */
+    __m128 lo = _mm256_castps256_ps128(acc);
+    __m128 hi = _mm256_extractf128_ps(acc, 1);
+    __m128 sum = _mm_add_ps(lo, hi);  /* [re0+re2, im0+im2, re1+re3, im1+im3] */
+    __m128 pair_hi = _mm_shuffle_ps(sum, sum, _MM_SHUFFLE(3, 2, 3, 2));
+    __m128 result = _mm_add_ps(sum, pair_hi);
+    *out_re = _mm_cvtss_f32(result);
+    *out_im = _mm_cvtss_f32(_mm_shuffle_ps(result, result, 1));
+}
+
 void avx2_fir_ccf_dec(const float *taps, int ntaps,
                        const float complex *in, float complex *out,
                        int n_out, int decimation) {
     const float *inp = (const float *)in;
     float *outp = (float *)out;
+    const size_t stride = (size_t)decimation * 2;
+    int i = 0;
 
-    for (int i = 0; i < n_out; i++) {
-        const float *p = &inp[i * decimation * 2];
-        __m256 acc = _mm256_setzero_ps();
+    for (; i + 3 < n_out; i += 4) {
+        const float *p0 = &inp[(size_t)i * stride];
+        const float *p1 = p0 + stride;
+        const float *p2 = p1 + stride;
+        const float *p3 = p2 + stride;
+
+        __m256 acc0 = _mm256_setzero_ps();
+        __m256 acc1 = _mm256_setzero_ps();
+        __m256 acc2 = _mm256_setzero_ps();
+        __m256 acc3 = _mm256_setzero_ps();
         int k = 0;
 
-        /* Process 4 taps at a time (each tap applied to 1 complex = 2 floats,
-         * but we pack 4 taps worth: 4 complex values = 8 floats) */
         for (; k + 3 < ntaps; k += 4) {
-            /* Load 4 consecutive complex inputs */
-            __m256 data = _mm256_loadu_ps(&p[k * 2]);
-            /* Interleave coefficients: [t0,t0,t1,t1,t2,t2,t3,t3] */
             __m128 t4 = _mm_loadu_ps(&taps[k]);
-            /* Duplicate each float: [t0,t1,t2,t3] -> [t0,t0,t1,t1 | t2,t2,t3,t3] */
             __m128 lo_pair = _mm_unpacklo_ps(t4, t4);
             __m128 hi_pair = _mm_unpackhi_ps(t4, t4);
             __m256 coeff = _mm256_set_m128(hi_pair, lo_pair);
 
+            acc0 = _mm256_fmadd_ps(coeff, _mm256_loadu_ps(&p0[k * 2]), acc0);
+            acc1 = _mm256_fmadd_ps(coeff, _mm256_loadu_ps(&p1[k * 2]), acc1);
+            acc2 = _mm256_fmadd_ps(coeff, _mm256_loadu_ps(&p2[k * 2]), acc2);
+            acc3 = _mm256_fmadd_ps(coeff, _mm256_loadu_ps(&p3[k * 2]), acc3);
+        }
+
+        float r0, im0, r1, im1, r2, im2, r3, im3;
+        avx2_hsum_complex(acc0, &r0, &im0);
+        avx2_hsum_complex(acc1, &r1, &im1);
+        avx2_hsum_complex(acc2, &r2, &im2);
+        avx2_hsum_complex(acc3, &r3, &im3);
+
+        for (; k < ntaps; k++) {
+            float tk = taps[k];
+            r0  += tk * p0[k * 2];
+            im0 += tk * p0[k * 2 + 1];
+            r1  += tk * p1[k * 2];
+            im1 += tk * p1[k * 2 + 1];
+            r2  += tk * p2[k * 2];
+            im2 += tk * p2[k * 2 + 1];
+            r3  += tk * p3[k * 2];
+            im3 += tk * p3[k * 2 + 1];
+        }
+
+        outp[(i + 0) * 2]     = r0;
+        outp[(i + 0) * 2 + 1] = im0;
+        outp[(i + 1) * 2]     = r1;
+        outp[(i + 1) * 2 + 1] = im1;
+        outp[(i + 2) * 2]     = r2;
+        outp[(i + 2) * 2 + 1] = im2;
+        outp[(i + 3) * 2]     = r3;
+        outp[(i + 3) * 2 + 1] = im3;
+    }
+
+    for (; i < n_out; i++) {
+        const float *p = &inp[(size_t)i * stride];
+        __m256 acc = _mm256_setzero_ps();
+        int k = 0;
+
+        for (; k + 3 < ntaps; k += 4) {
+            __m256 data = _mm256_loadu_ps(&p[k * 2]);
+            __m128 t4 = _mm_loadu_ps(&taps[k]);
+            __m128 lo_pair = _mm_unpacklo_ps(t4, t4);
+            __m128 hi_pair = _mm_unpackhi_ps(t4, t4);
+            __m256 coeff = _mm256_set_m128(hi_pair, lo_pair);
             acc = _mm256_fmadd_ps(coeff, data, acc);
         }
 
-        /* Horizontal sum of 4 complex accumulators -> 1 complex result */
-        /* acc = [re0,im0,re1,im1 | re2,im2,re3,im3] */
-        __m128 lo = _mm256_castps256_ps128(acc);
-        __m128 hi = _mm256_extractf128_ps(acc, 1);
-        __m128 sum = _mm_add_ps(lo, hi);  /* [re0+re2, im0+im2, re1+re3, im1+im3] */
-        /* Pair-wise add: (re0+re2)+(re1+re3), (im0+im2)+(im1+im3) */
-        __m128 pair_hi = _mm_shuffle_ps(sum, sum, _MM_SHUFFLE(3, 2, 3, 2));
-        __m128 result = _mm_add_ps(sum, pair_hi);
-        /* result[0] = re_total, result[1] = im_total */
+        float acc_re, acc_im;
+        avx2_hsum_complex(acc, &acc_re, &acc_im);
 
-        float acc_re = _mm_cvtss_f32(result);
-        float acc_im = _mm_cvtss_f32(_mm_shuffle_ps(result, result, 1));
-
-        /* Scalar tail for remaining taps */
         for (; k < ntaps; k++) {
             acc_re += taps[k] * p[k * 2];
             acc_im += taps[k] * p[k * 2 + 1];
