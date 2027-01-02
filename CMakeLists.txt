@@ -243,6 +243,23 @@ add_executable(test_acars_position ${PROJECT_SOURCE_DIR}/tools/test_acars_positi
 target_link_libraries(test_acars_position PRIVATE m)
 target_include_directories(test_acars_position PRIVATE ${PROJECT_SOURCE_DIR})
 
+set(TEST_CHANNELIZER_SIMD ${PROJECT_SOURCE_DIR}/simd_generic.c)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64|x86|i[3-6]86")
+    list(APPEND TEST_CHANNELIZER_SIMD
+        ${PROJECT_SOURCE_DIR}/simd_sse42.c
+        ${PROJECT_SOURCE_DIR}/simd_avx2.c)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "arm|ARM|aarch64|AARCH64")
+    list(APPEND TEST_CHANNELIZER_SIMD ${PROJECT_SOURCE_DIR}/simd_neon.c)
+endif()
+add_executable(test_channelizer
+    ${PROJECT_SOURCE_DIR}/tools/test_channelizer.c
+    ${PROJECT_SOURCE_DIR}/channelizer.c
+    ${PROJECT_SOURCE_DIR}/satellites.c
+    ${TEST_CHANNELIZER_SIMD})
+target_link_libraries(test_channelizer PRIVATE m)
+target_include_directories(test_channelizer PRIVATE ${PROJECT_SOURCE_DIR})
+set_property(TARGET test_channelizer PROPERTY C_STANDARD 99)
+
 # Link required libraries
 target_link_libraries(inmarsat-sniffer PRIVATE
     Threads::Threads
